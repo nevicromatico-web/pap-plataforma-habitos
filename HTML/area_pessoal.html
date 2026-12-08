@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Área Pessoal — Gestão de Metas</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div class="sidenav">
+  <p class="brand">Área Pessoal</p>
+
+  <h4>Gestão</h4>
+  <a href="#nova-meta">Criar Nova Meta</a>
+  <a href="#registar-evolucao">Registar Evolução</a>
+  <a href="#minhas-metas">Minhas Metas</a>
+  <a href="#historico-registos">Diário de Registos</a>
+
+
+  <h4>Conta</h4>
+  <a href="index.html">← Parte Informativa</a>
+  <a href="/logout">Terminar Sessão</a>
+</div>
+
+<div class="main dashboard-main">
+  <header class="dashboard-header">
+    <h3>Painel de Gestão de Hábitos e Metas</h3>
+    <span id="boas-vindas" class="user-badge">Sessão iniciada</span>
+  </header>
+
+  <!-- GRELHA SUPERIOR: CRIAR META + REGISTAR EVOLUÇÃO LADO A LADO -->
+  <div class="dashboard-grid">
+    <!-- 1. CRIAR NOVA META (Tabela Metas) -->
+    <section id="nova-meta" class="card-form">
+      <h4>Criar Nova Meta</h4>
+      <form action="/criar-meta" method="POST">
+        <label for="categoria">Pilar / Categoria:</label>
+        <select id="categoria" name="categoria" required>
+          <option value="1">1 - Corpo</option>
+          <option value="2">2 - Mente</option>
+          <option value="3">3 - Estado de Espírito</option>
+        </select>
+
+        <label for="titulo_meta">Objetivo / Meta:</label>
+        <input type="text" id="titulo_meta" name="titulo_meta" required placeholder="Ex.: Caminhar 30 minutos por dia">
+
+        <label for="tipo_prazo">Tipo de Prazo:</label>
+        <select id="tipo_prazo" name="tipo_prazo">
+          <option value="0">Contínua (Sem data de fim)</option>
+          <option value="1">Temporária (Com data limite)</option>
+        </select>
+
+        <label for="data_fim">Data Limite (apenas se for temporária):</label>
+        <input type="date" id="data_fim" name="data_fim" disabled>
+
+        <button type="submit">Guardar Meta</button>
+      </form>
+    </section>
+
+    <!-- 2. REGISTAR EVOLUÇÃO DIÁRIA (Tabela Registos_Evolucao) -->
+    <section id="registar-evolucao" class="card-form">
+      <h4>Registar Evolução e Reflexão</h4>
+      <form action="/registar-evolucao" method="POST">
+        <label for="id_meta">Selecionar Meta:</label>
+        <select id="id_meta" name="id_meta" required>
+          <option value="">-- As tuas metas aparecem aqui --</option>
+        </select>
+
+        <label for="satisfacao">Nível de Satisfação (1 a 5):</label>
+        <input type="number" id="satisfacao" name="satisfacao" min="1" max="5" required placeholder="1 (Muito baixo) a 5 (Excelente)">
+
+        <label for="progresso">Nível de Progresso (1 a 5):</label>
+        <input type="number" id="progresso" name="progresso" min="1" max="5" required placeholder="1 (Pouco avanço) a 5 (Meta cumprida)">
+
+        <label for="anotacao">Anotação / Reflexão (opcional):</label>
+        <textarea id="anotacao" name="anotacao" rows="3" maxlength="1000" placeholder="Como correu o teu hábito hoje?"></textarea>
+
+        <button type="submit">Gravar Registo</button>
+      </form>
+    </section>
+  </div>
+
+  <!-- 3. TABELA DE METAS E PROGRESSO -->
+  <section id="minhas-metas" class="card-form">
+    <h4>Minhas Metas e Resumo</h4>
+    <table class="tabela-progresso">
+      <thead>
+        <tr>
+          <th>Categoria</th>
+          <th>Meta</th>
+          <th>Estado</th>
+          <th>Última Satisfação</th>
+          <th>Último Progresso</th>
+        </tr>
+      </thead>
+      <tbody id="lista-metas">
+        <tr>
+          <td colspan="5">A carregar metas...</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- 4. DIÁRIO COMPLETO DE REGISTOS E REFLEXÕES -->
+  <section id="historico-registos" class="card-form">
+    <h4>Diário de Registos e Reflexões</h4>
+    <table class="tabela-progresso">
+      <thead>
+        <tr>
+          <th>Data</th>
+          <th>Meta</th>
+          <th>Satisfação</th>
+          <th>Progresso</th>
+          <th>Anotação / Reflexão</th>
+        </tr>
+      </thead>
+      <tbody id="lista-registos">
+        <tr>
+          <td colspan="5">A carregar registos...</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+ 
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', async () => {
+  // Ativar o campo de data apenas quando o utilizador escolhe "Temporária"
+  const selectPrazo = document.getElementById('tipo_prazo');
+  const inputDataFim = document.getElementById('data_fim');
+  if (selectPrazo && inputDataFim) {
+    selectPrazo.addEventListener('change', () => {
+      const isTemporaria = selectPrazo.value === '1';
+      inputDataFim.disabled = !isTemporaria;
+      if (!isTemporaria) inputDataFim.value = '';
+    });
+  }
+
+  try {
+    const resposta = await fetch('/api/dados-pessoais');
+    if (!resposta.ok) return;
+
+    const dados = await resposta.json();
+    const nomesCategorias = {
+      1: 'Corpo',
+      2: 'Mente',
+      3: 'Estado de Espírito'
+    };
+
+    // Mostrar o nome do utilizador no topo
+    const badgeUtilizador = document.getElementById('boas-vindas');
+    if (badgeUtilizador && dados.utilizador) {
+      badgeUtilizador.textContent = `Utilizador: ${dados.utilizador.Nome}`;
+    }
+
+    // 1. Preencher a lista de seleção de metas
+    const selectMeta = document.getElementById('id_meta');
+    if (selectMeta) {
+      selectMeta.innerHTML = '<option value="">-- Escolhe uma meta --</option>';
+      dados.metas.forEach(meta => {
+        const option = document.createElement('option');
+        option.value = meta.ID_Meta;
+        option.textContent = `${meta.Titulo_Meta} (${nomesCategorias[meta.Categoria] || 'Geral'})`;
+        selectMeta.appendChild(option);
+      });
+    }
+
+    // 2. Preencher a tabela "Minhas Metas e Resumo"
+    const tbody = document.getElementById('lista-metas');
+    if (tbody) {
+      if (dados.metas.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5">Ainda não criaste nenhuma meta.</td></tr>';
+      } else {
+        tbody.innerHTML = '';
+        dados.metas.forEach(meta => {
+          const ultimoRegisto = dados.registos.find(r => r.ID_Meta === meta.ID_Meta);
+          const satisfacaoHTML = ultimoRegisto ? `<span class="badge-nota">${ultimoRegisto.Satisfacao} / 5</span>` : 'Sem registo';
+          const progressoHTML = ultimoRegisto ? `<span class="badge-nota">${ultimoRegisto.Progresso} / 5</span>` : 'Sem registo';
+          const estadoHTML = meta.Estado
+            ? '<span class="badge-estado">Ativa</span>'
+            : '<span class="badge-estado concluida">Concluída</span>';
+
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td>${nomesCategorias[meta.Categoria] || meta.Categoria}</td>
+            <td class="col-titulo"></td>
+            <td>${estadoHTML}</td>
+            <td>${satisfacaoHTML}</td>
+            <td>${progressoHTML}</td>
+          `;
+          tr.querySelector('.col-titulo').textContent = meta.Titulo_Meta;
+          tbody.appendChild(tr);
+        });
+      }
+    }
+
+    // 3. Preencher o diário completo de registos e reflexões
+    const tbodyRegistos = document.getElementById('lista-registos');
+    if (tbodyRegistos) {
+      if (dados.registos.length === 0) {
+        tbodyRegistos.innerHTML = '<tr><td colspan="5">Ainda não fizeste nenhum registo de evolução.</td></tr>';
+      } else {
+        tbodyRegistos.innerHTML = '';
+        dados.registos.forEach(reg => {
+          const dataBruta = reg.Data_Registo || reg.Data_Criacao;
+          const dataFormatada = dataBruta ? new Date(dataBruta).toLocaleDateString('pt-PT') : '—';
+
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td>${dataFormatada}</td>
+            <td class="col-meta"></td>
+            <td><span class="badge-nota">${reg.Satisfacao} / 5</span></td>
+            <td><span class="badge-nota">${reg.Progresso} / 5</span></td>
+            <td class="col-anotacao"></td>
+          `;
+          tr.querySelector('.col-meta').textContent = reg.Titulo_Meta;
+
+          if (reg.Anotacao) {
+            tr.querySelector('.col-anotacao').textContent = reg.Anotacao;
+          } else {
+            tr.querySelector('.col-anotacao').innerHTML = '<em>Sem anotação</em>';
+          }
+
+          tbodyRegistos.appendChild(tr);
+        });
+      }
+    }
+
+  
+  } catch (erro) {
+    console.error('Erro ao carregar dados da Área Pessoal:', erro);
+  }
+});
+</script>
+
+</body>
+</html>

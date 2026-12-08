@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Área Pessoal — Iniciar Sessão ou Registar</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .main.login-main {
+      max-width: 1080px;
+    }
+    .login-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 24px;
+      align-items: start;
+    }
+    .login-grid .card-form {
+      margin-bottom: 0;
+      max-width: 100%;
+    }
+    .card-form input[type="email"],
+    .card-form input[type="password"],
+    .card-form input[type="text"] {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 10px 12px;
+      font-size: 15px;
+      font-family: inherit;
+      color: #2C3E50;
+      background-color: #F8FAFC;
+      border: 1px solid #CBD5E1;
+      border-radius: 6px;
+    }
+    .card-form button {
+      width: 100%;
+    }
+    .codigo-input {
+      font-size: 20px !important;
+      letter-spacing: 6px;
+      text-align: center;
+      font-weight: 600;
+    }
+    .alerta-box {
+      padding: 13px 16px;
+      border-radius: 6px;
+      margin-bottom: 20px;
+      font-size: 14px;
+      font-weight: 500;
+      display: none;
+    }
+    .alerta-box.erro {
+      display: block;
+      background-color: #FEE2E2;
+      color: #991B1B;
+      border: 1px solid #FCA5A5;
+    }
+    .alerta-box.sucesso {
+      display: block;
+      background-color: #DCFCE7;
+      color: #166534;
+      border: 1px solid #86EFAC;
+    }
+    .texto-ajuda {
+      font-size: 13px;
+      color: #64748B;
+      margin-top: 14px;
+      margin-bottom: 0;
+    }
+    .texto-ajuda a {
+      color: #2980B9;
+      text-decoration: none;
+      font-weight: 500;
+    }
+    .aviso-senha {
+      font-size: 13px;
+      margin-top: 6px;
+      min-height: 18px;
+    }
+  </style>
+</head>
+<body>
+
+<div class="sidenav">
+  <p class="brand">Plataforma de Hábitos, Metas e Desenvolvimento</p>
+
+  <h4>Navegação</h4>
+  <a href="index.html">← Voltar à Parte Informativa</a>
+</div>
+
+<div class="main login-main">
+  <div class="dashboard-header">
+    <div>
+      <h3>Acesso à Área Pessoal</h3>
+      <p style="margin: 6px 0 0 0; color: #52606D;">Inicia sessão ou cria a tua conta para gerir metas e acompanhar a tua evolução.</p>
+    </div>
+  </div>
+
+  <!-- Mensagem de erro ou sucesso -->
+  <div id="banner-mensagem" class="alerta-box"></div>
+
+  <div class="login-grid">
+    
+    <!-- CARTÃO 1: INICIAR SESSÃO -->
+    <div class="card-form">
+      <h4>Iniciar Sessão</h4>
+      <form action="/login" method="POST">
+        <label for="login-email">E-mail:</label>
+        <input type="email" id="login-email" name="email" required placeholder="exemplo@email.com">
+
+        <label for="login-pass">Palavra-passe:</label>
+        <input type="password" id="login-pass" name="password" required placeholder="A tua palavra-passe">
+
+        <button type="submit">Entrar na Área Pessoal</button>
+      </form>
+    </div>
+
+    <!-- CARTÃO 2: CRIAR CONTA (transforma-se em Confirmar E-mail após criar) -->
+    <div class="card-form">
+      
+      <!-- Vista A: Formulário de Criação de Conta -->
+      <div id="vista-registo">
+        <h4>Criar Nova Conta</h4>
+        <form id="form-registo" action="/registo" method="POST">
+          <label for="reg-nome">Nome:</label>
+          <input type="text" id="reg-nome" name="nome" required minlength="2" placeholder="O teu nome">
+
+          <label for="reg-email">E-mail:</label>
+          <input type="email" id="reg-email" name="email" required placeholder="exemplo@email.com">
+
+          <label for="reg-pass">Palavra-passe (mínimo 6 caracteres):</label>
+          <input type="password" id="reg-pass" name="password" required minlength="6" placeholder="Cria uma palavra-passe segura">
+
+          <label for="reg-pass-confirm">Confirmar Palavra-passe:</label>
+          <input type="password" id="reg-pass-confirm" name="confirm_password" required minlength="6" placeholder="Repete a palavra-passe">
+          <div id="aviso-senha" class="aviso-senha"></div>
+
+          <button type="submit">Criar Conta</button>
+        </form>
+        <p class="texto-ajuda">
+          Já criaste conta e tens um código? <a href="#" onclick="alternarVista(true); return false;">Confirmar e-mail aqui</a>.
+        </p>
+      </div>
+
+     <!-- Vista B: Confirmar Código de 6 Dígitos -->
+      <div id="vista-verificacao" style="display: none;">
+        <h4>Confirmar Endereço de E-mail</h4>
+        <p style="font-size: 14px; color: #475569; margin-top: 0;">
+          Introduz o <strong>código de 6 dígitos</strong> enviado para o teu e-mail para ativares a conta:
+        </p>
+        <form action="/verificar-email" method="POST">
+          <label for="verif-email">E-mail registado:</label>
+          <input type="email" id="verif-email" name="email" required placeholder="exemplo@email.com">
+
+          <label for="verif-codigo">Código de Confirmação:</label>
+          <input type="text" id="verif-codigo" name="codigo" class="codigo-input" maxlength="6" required placeholder="000000" pattern="[0-9]{6}" title="Código numérico de 6 dígitos">
+
+          <button type="submit">Ativar Conta</button>
+        </form>
+
+        <!-- Formulário oculto para reenviar o código -->
+        <form id="form-reenviar" action="/reenviar-codigo" method="POST" style="display: none;">
+          <input type="hidden" id="reenviar-email" name="email">
+        </form>
+
+        <p class="texto-ajuda">
+          Não recebeste o código? <a href="#" onclick="reenviarCodigo(); return false;">Enviar código de novo</a>.<br>
+          Enganaste-te no e-mail? <a href="#" onclick="alternarVista(false); return false;">Voltar para criar conta</a>.
+        </p>
+      </div>
+
+    </div>
+
+  </div>
+</div>
+
+<script>
+  const params = new URLSearchParams(window.location.search);
+  const banner = document.getElementById('banner-mensagem');
+
+  if (params.has('erro')) {
+    banner.textContent = params.get('erro');
+    banner.classList.add('erro');
+  } else if (params.has('sucesso')) {
+    banner.textContent = params.get('sucesso');
+    banner.classList.add('sucesso');
+  }
+
+  function alternarVista(mostrarCodigo) {
+    document.getElementById('vista-registo').style.display = mostrarCodigo ? 'none' : 'block';
+    document.getElementById('vista-verificacao').style.display = mostrarCodigo ? 'block' : 'none';
+  }
+
+  // Função nova para reenviar o código de 6 dígitos
+  function reenviarCodigo() {
+    const emailDigitado = document.getElementById('verif-email').value.trim();
+    if (!emailDigitado) {
+      banner.textContent = 'Preenche o campo do e-mail acima antes de pedir um novo código.';
+      banner.className = 'alerta-box erro';
+      document.getElementById('verif-email').focus();
+      return;
+    }
+    document.getElementById('reenviar-email').value = emailDigitado;
+    document.getElementById('form-reenviar').submit();
+  }
+
+  // Se o utilizador acabou de criar conta (?verificar=...), abre logo a confirmação dentro do cartão
+  if (params.has('verificar')) {
+    alternarVista(true);
+    document.getElementById('verif-email').value = params.get('verificar');
+    document.getElementById('verif-codigo').focus();
+  }
+
+  // Validação em tempo real da confirmação da palavra-passe
+  const passInput = document.getElementById('reg-pass');
+  const confirmInput = document.getElementById('reg-pass-confirm');
+  const avisoSenha = document.getElementById('aviso-senha');
+
+  function verificarSenhas() {
+    if (confirmInput.value === '') {
+      avisoSenha.textContent = '';
+      return true;
+    }
+    if (passInput.value === confirmInput.value) {
+      avisoSenha.textContent = '✓ As palavras-passe coincidem.';
+      avisoSenha.style.color = '#166534';
+      return true;
+    } else {
+      avisoSenha.textContent = '✕ As palavras-passe não coincidem.';
+      avisoSenha.style.color = '#991B1B';
+      return false;
+    }
+  }
+
+  passInput.addEventListener('input', verificarSenhas);
+  confirmInput.addEventListener('input', verificarSenhas);
+
+  document.getElementById('form-registo').addEventListener('submit', function(e) {
+    if (!verificarSenhas()) {
+      e.preventDefault();
+      confirmInput.focus();
+    }
+  });
+</script>
+
+</body>
+</html>
