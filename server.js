@@ -1,3 +1,4 @@
+
 // ============================================================================
 // SERVIDOR BACKEND - PLATAFORMA DE HÁBITOS E METAS (PAP)
 // ============================================================================
@@ -8,13 +9,16 @@ const session = require('express-session');
 const path = require('path');
 const nodemailer = require('nodemailer');
 
-// Configuração do envio de e-mails (lê as variáveis de ambiente no Render.com)
+// Configuração do envio de e-mails (com limite de 5s para não prender na nuvem)
 const transporter = nodemailer.createTransport({
     service: 'gmail',
     auth: {
         user: process.env.EMAIL_USER,
         pass: process.env.EMAIL_PASS
-    }
+    },
+    connectionTimeout: 5000,
+    greetingTimeout: 5000,
+    socketTimeout: 5000
 });
 
 const app = express();
@@ -58,7 +62,6 @@ app.use(express.static(path.join(__dirname, 'HTML')));
 app.post('/registo', async (req, res) => {
     const { nome, email, password, confirm_password } = req.body;
 
-    // 1. Validar no servidor se as duas palavras-passe coincidem
     if (!password || password !== confirm_password) {
         return res.redirect('/login.html?erro=' + encodeURIComponent('As palavras-passe não coincidem.'));
     }
@@ -69,7 +72,6 @@ app.post('/registo', async (req, res) => {
 
     try {
         const passwordHash = await bcrypt.hash(password, 10);
-        // Gera um código numérico aleatório de 6 dígitos
         const codigoVerificacao = Math.floor(100000 + Math.random() * 900000).toString();
 
         const pool = await sql.connect(dbConfig);
@@ -83,22 +85,23 @@ app.post('/registo', async (req, res) => {
                 VALUES (@nome, @email, @hash, 0, @codigo)
             `);
 
-        // Mostra o código na consola como segurança extra durante testes/apresentação
         console.log(`[VERIFICAÇÃO] Código para ${email}: ${codigoVerificacao}`);
 
-        // Tenta enviar o e-mail com o código
+        let mensagemSucesso = 'Conta criada! Insere o código de 6 dígitos enviado para o teu e-mail.';
+
         try {
             await transporter.sendMail({
-                from: `"Plataforma Hábitos PAP" <${process.env.EMAIL_USER || 'teu_email@gmail.com'}>`,
+                from: `"Plataforma de Hábitos e Metas" <${process.env.EMAIL_USER}>`,
                 to: email.trim(),
                 subject: 'Código de Confirmação de Conta',
                 text: `Olá ${nome},\n\nO teu código de confirmação para ativar a tua conta é: ${codigoVerificacao}\n\nIntroduz este código na página de início de sessão.`
             });
         } catch (mailErr) {
-            console.error('Aviso: Não foi possível enviar o e-mail (usa o código da consola):', mailErr.message);
+            console.error('Aviso SMTP bloqueado na nuvem:', mailErr.message);
+            mensagemSucesso = `Conta criada! Código de ativação: ${codigoVerificacao}`;
         }
 
-        res.redirect(`/login.html?verificar=${encodeURIComponent(email.trim())}&sucesso=${encodeURIComponent('Conta criada! Insere o código de 6 dígitos enviado para o teu e-mail.')}`);
+        res.redirect(`/login.html?verificar=${encodeURIComponent(email.trim())}&sucesso=${encodeURIComponent(mensagemSucesso)}`);
     } catch (err) {
         console.error('Erro no registo:', err);
         res.redirect('/login.html?erro=' + encodeURIComponent('Erro ao criar conta (este e-mail já pode estar registado).'));
@@ -159,7 +162,6 @@ app.post('/reenviar-codigo', async (req, res) => {
             return res.redirect('/login.html?sucesso=' + encodeURIComponent('Essa conta já está ativa! Podes iniciar sessão.'));
         }
 
-        // Gera um novo código de 6 dígitos e substitui o antigo na base de dados
         const novoCodigo = Math.floor(100000 + Math.random() * 900000).toString();
 
         await pool.request()
@@ -169,18 +171,21 @@ app.post('/reenviar-codigo', async (req, res) => {
 
         console.log(`[REENVIO] Novo código para ${email.trim()}: ${novoCodigo}`);
 
+        let mensagemReenvio = 'Enviámos um novo código de 6 dígitos para o teu e-mail!';
+
         try {
             await transporter.sendMail({
-                from: `"Plataforma Hábitos PAP" <${transporter.options.auth.user}>`,
+                from: `"Plataforma de Hábitos e Metas" <${transporter.options.auth.user}>`,
                 to: email.trim(),
                 subject: 'Novo Código de Confirmação de Conta',
                 text: `Olá ${utilizador.Nome},\n\nPediste um novo código de ativação. O teu novo código de 6 dígitos é: ${novoCodigo}`
             });
         } catch (mailErr) {
-            console.error('Aviso: Não foi possível reenviar o e-mail (usa o código da consola):', mailErr.message);
+            console.error('Aviso SMTP bloqueado na nuvem:', mailErr.message);
+            mensagemReenvio = `Novo código de ativação: ${novoCodigo}`;
         }
 
-        res.redirect(`/login.html?verificar=${encodeURIComponent(email.trim())}&sucesso=${encodeURIComponent('Enviámos um novo código de 6 dígitos para o teu e-mail!')}`);
+        res.redirect(`/login.html?verificar=${encodeURIComponent(email.trim())}&sucesso=${encodeURIComponent(mensagemReenvio)}`);
     } catch (err) {
         console.error('Erro ao reenviar código:', err);
         res.redirect(`/login.html?verificar=${encodeURIComponent(email.trim())}&erro=${encodeURIComponent('Erro interno ao tentar reenviar o código.')}`);
@@ -202,9 +207,8 @@ app.post('/login', async (req, res) => {
         const utilizador = result.recordset[0];
 
         if (utilizador && await bcrypt.compare(password, utilizador.Password_Hash)) {
-            // Bloqueia o acesso se o e-mail ainda não tiver sido confirmado
             if (!utilizador.Email_Verificado) {
-                return res.redirect(`/login.html?verificar=${encodeURIComponent(email.trim())}&erro=${encodeURIComponent('A tua conta ainda não está ativa. Insere o código enviado para o teu e-mail.')}`);
+                return res.redirect(`/login.html?verificar=${encodeURIComponent(email.trim())}&erro=${encodeURIComponent('A tua conta ainda não está ativa. Insere o código de verificação.')}`);
             }
 
             req.session.userId = utilizador.ID_Utilizador;
@@ -218,12 +222,13 @@ app.post('/login', async (req, res) => {
         res.status(500).send('Erro interno no servidor.');
     }
 });
+
 // 6. ROTA PARA TERMINAR SESSÃO (/logout)
 app.get('/logout', (req, res) => {
     req.session.destroy();
     res.redirect('/index.html');
 });
-// Middleware auxiliar para garantir que só utilizadores autenticados usam estas rotas
+
 function exigirLogin(req, res, next) {
     if (!req.session.userId) {
         return res.redirect('/login.html');
@@ -235,12 +240,10 @@ function exigirLogin(req, res, next) {
 // ROTAS DE ESCRITA DA ÁREA PESSOAL (METAS, EVOLUÇÃO E COMPARAÇÃO)
 // ============================================================================
 
-// A. CRIAR NOVA META (/criar-meta)
 app.post('/criar-meta', exigirLogin, async (req, res) => {
     const { categoria, titulo_meta, tipo_prazo, data_fim } = req.body;
     const userId = req.session.userId;
 
-    // Se a meta for contínua (0) ou não tiver data, envia null para o SQL Server
     const isTemporaria = tipo_prazo === '1' ? 1 : 0;
     const dataLimite = (isTemporaria === 1 && data_fim) ? data_fim : null;
 
@@ -264,7 +267,6 @@ app.post('/criar-meta', exigirLogin, async (req, res) => {
     }
 });
 
-// B. REGISTAR EVOLUÇÃO DIÁRIA (/registar-evolucao)
 app.post('/registar-evolucao', exigirLogin, async (req, res) => {
     const { id_meta, satisfacao, progresso, anotacao } = req.body;
     const userId = req.session.userId;
@@ -273,7 +275,6 @@ app.post('/registar-evolucao', exigirLogin, async (req, res) => {
     try {
         const pool = await sql.connect(dbConfig);
 
-        // Confirmar que a meta selecionada pertence mesmo ao utilizador autenticado
         const checkMeta = await pool.request()
             .input('idMeta', sql.Int, parseInt(id_meta, 10))
             .input('userId', sql.Int, userId)
@@ -300,7 +301,6 @@ app.post('/registar-evolucao', exigirLogin, async (req, res) => {
     }
 });
 
-// C. ATIVAR / DESATIVAR COMPARAÇÃO ENTRE METAS (/ativar-comparacao)
 app.post('/ativar-comparacao', exigirLogin, async (req, res) => {
     const userId = req.session.userId;
 
@@ -320,6 +320,7 @@ app.post('/ativar-comparacao', exigirLogin, async (req, res) => {
         res.send('<script>alert("Erro ao atualizar a opção de comparação."); window.location.href="/area_pessoal.html";</script>');
     }
 });
+
 // ============================================================================
 // ROTA DE LEITURA DA ÁREA PESSOAL (DEVOLVE DADOS EM JSON)
 // ============================================================================
@@ -329,12 +330,10 @@ app.get('/api/dados-pessoais', exigirLogin, async (req, res) => {
     try {
         const pool = await sql.connect(dbConfig);
 
-        // 1. Dados do utilizador (Nome e estado da comparação)
         const userResult = await pool.request()
             .input('userId', sql.Int, userId)
             .query('SELECT Nome, Comparacao_Ativada FROM Utilizadores WHERE ID_Utilizador = @userId');
 
-        // 2. Metas criadas pelo utilizador
         const metasResult = await pool.request()
             .input('userId', sql.Int, userId)
             .query(`
@@ -344,7 +343,6 @@ app.get('/api/dados-pessoais', exigirLogin, async (req, res) => {
                 ORDER BY ID_Meta DESC
             `);
 
-        // 3. Histórico de registos de evolução associados às metas do utilizador
         const registosResult = await pool.request()
             .input('userId', sql.Int, userId)
             .query(`
@@ -365,6 +363,7 @@ app.get('/api/dados-pessoais', exigirLogin, async (req, res) => {
         res.status(500).json({ erro: 'Erro ao carregar os dados da base de dados.' });
     }
 });
+
 // Arrancar o servidor e testar a ligação ao SQL Server
 sql.connect(dbConfig)
     .then(() => {
