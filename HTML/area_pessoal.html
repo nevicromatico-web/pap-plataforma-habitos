@@ -91,11 +91,12 @@
           <th>Estado</th>
           <th>Última Satisfação</th>
           <th>Último Progresso</th>
+          <th>Ações</th>
         </tr>
       </thead>
       <tbody id="lista-metas">
         <tr>
-          <td colspan="5">A carregar metas...</td>
+          <td colspan="6">A carregar metas...</td>
         </tr>
       </tbody>
     </table>
@@ -172,7 +173,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const tbody = document.getElementById('lista-metas');
     if (tbody) {
       if (dados.metas.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="5">Ainda não criaste nenhuma meta.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6">Ainda não criaste nenhuma meta.</td></tr>';
       } else {
         tbody.innerHTML = '';
         dados.metas.forEach(meta => {
@@ -185,6 +186,15 @@ document.addEventListener('DOMContentLoaded', async () => {
               ? '<span class="badge-estado abandonada">Abandonada</span>'
               : '<span class="badge-estado">Ativa</span>';
 
+          // Só mostra o botão de Concluir se a meta ainda estiver Ativa (1)
+          const btnConcluir = meta.Estado === 1
+            ? `<form action="/alterar-estado-meta" method="POST" style="display:inline;">
+                 <input type="hidden" name="id_meta" value="${meta.ID_Meta}">
+                 <input type="hidden" name="novo_estado" value="2">
+                 <button type="submit" style="margin:0 4px 0 0; padding:4px 8px; font-size:12px; background:#27ae60;">✓ Concluir</button>
+               </form>`
+            : '';
+
           const tr = document.createElement('tr');
           tr.innerHTML = `
             <td>${nomesCategorias[meta.Categoria] || meta.Categoria}</td>
@@ -192,6 +202,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             <td>${estadoHTML}</td>
             <td>${satisfacaoHTML}</td>
             <td>${progressoHTML}</td>
+            <td style="white-space:nowrap;">
+              ${btnConcluir}
+              <form action="/apagar-meta" method="POST" style="display:inline;" onsubmit="return confirm('Tens a certeza? Isto vai apagar também todos os registos desta meta.');">
+                <input type="hidden" name="id_meta" value="${meta.ID_Meta}">
+                <button type="submit" style="margin:0; padding:4px 8px; font-size:12px; background:#c0392b;">✕ Apagar</button>
+              </form>
+            </td>
           `;
           tr.querySelector('.col-titulo').textContent = meta.Titulo_Meta;
           tbody.appendChild(tr);
