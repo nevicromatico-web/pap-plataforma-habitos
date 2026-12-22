@@ -272,3 +272,8 @@ body {
     grid-template-columns: 1fr;
   }
 }
+
+/* Espaçamento entre itens de lista nas páginas informativas */
+.main li {
+  margin-bottom: 12px;
+}
