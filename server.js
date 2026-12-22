@@ -363,7 +363,60 @@ app.get('/api/dados-pessoais', exigirLogin, async (req, res) => {
         res.status(500).json({ erro: 'Erro ao carregar os dados da base de dados.' });
     }
 });
+// ============================================================================
+// ROTAS DE GESTÃO DE METAS (CONCLUIR, ABANDONAR E APAGAR)
+// ============================================================================
 
+// 1. Alterar estado da meta (2 = Concluída, 3 = Abandonada)
+app.post('/alterar-estado-meta', exigirLogin, async (req, res) => {
+    const { id_meta, novo_estado } = req.body;
+    const userId = req.session.userId;
+    const estadoNum = parseInt(novo_estado, 10);
+
+    if (![1, 2, 3].includes(estadoNum)) {
+        return res.redirect('/area_pessoal.html');
+    }
+
+    try {
+        const pool = await sql.connect(dbConfig);
+        await pool.request()
+            .input('idMeta', sql.Int, parseInt(id_meta, 10))
+            .input('userId', sql.Int, userId)
+            .input('estado', sql.TinyInt, estadoNum)
+            .query(`
+                UPDATE Metas 
+                SET Estado = @estado 
+                WHERE ID_Meta = @idMeta AND ID_Utilizador = @userId
+            `);
+
+        res.redirect('/area_pessoal.html');
+    } catch (err) {
+        console.error('Erro ao alterar estado da meta:', err);
+        res.redirect('/area_pessoal.html');
+    }
+});
+
+// 2. Apagar meta (e os seus registos via ON DELETE CASCADE)
+app.post('/apagar-meta', exigirLogin, async (req, res) => {
+    const { id_meta } = req.body;
+    const userId = req.session.userId;
+
+    try {
+        const pool = await sql.connect(dbConfig);
+        await pool.request()
+            .input('idMeta', sql.Int, parseInt(id_meta, 10))
+            .input('userId', sql.Int, userId)
+            .query(`
+                DELETE FROM Metas 
+                WHERE ID_Meta = @idMeta AND ID_Utilizador = @userId
+            `);
+
+        res.redirect('/area_pessoal.html');
+    } catch (err) {
+        console.error('Erro ao apagar meta:', err);
+        res.redirect('/area_pessoal.html');
+    }
+});
 // Arrancar o servidor e testar a ligação ao SQL Server
 sql.connect(dbConfig)
     .then(() => {
