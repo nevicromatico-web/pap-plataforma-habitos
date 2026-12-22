@@ -17,7 +17,6 @@
   <a href="#minhas-metas">Minhas Metas</a>
   <a href="#historico-registos">Diário de Registos</a>
 
-
   <h4>Conta</h4>
   <a href="index.html">← Parte Informativa</a>
   <a href="/logout">Terminar Sessão</a>
@@ -122,8 +121,6 @@
       </tbody>
     </table>
   </section>
-
- 
 </div>
 
 <script>
@@ -132,11 +129,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   const selectPrazo = document.getElementById('tipo_prazo');
   const inputDataFim = document.getElementById('data_fim');
   if (selectPrazo && inputDataFim) {
-    selectPrazo.addEventListener('change', () => {
+    const atualizarCampoDataFim = () => {
       const isTemporaria = selectPrazo.value === '1';
       inputDataFim.disabled = !isTemporaria;
+      inputDataFim.required = isTemporaria;
       if (!isTemporaria) inputDataFim.value = '';
-    });
+    };
+    selectPrazo.addEventListener('change', atualizarCampoDataFim);
+    atualizarCampoDataFim(); // Garante o estado certo ao abrir a página
   }
 
   try {
@@ -179,9 +179,11 @@ document.addEventListener('DOMContentLoaded', async () => {
           const ultimoRegisto = dados.registos.find(r => r.ID_Meta === meta.ID_Meta);
           const satisfacaoHTML = ultimoRegisto ? `<span class="badge-nota">${ultimoRegisto.Satisfacao} / 5</span>` : 'Sem registo';
           const progressoHTML = ultimoRegisto ? `<span class="badge-nota">${ultimoRegisto.Progresso} / 5</span>` : 'Sem registo';
-          const estadoHTML = meta.Estado
-            ? '<span class="badge-estado">Ativa</span>'
-            : '<span class="badge-estado concluida">Concluída</span>';
+          const estadoHTML = meta.Estado === 2
+            ? '<span class="badge-estado concluida">Concluída</span>'
+            : meta.Estado === 3
+              ? '<span class="badge-estado abandonada">Abandonada</span>'
+              : '<span class="badge-estado">Ativa</span>';
 
           const tr = document.createElement('tr');
           tr.innerHTML = `
@@ -228,8 +230,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
       }
     }
-
-  
   } catch (erro) {
     console.error('Erro ao carregar dados da Área Pessoal:', erro);
   }
