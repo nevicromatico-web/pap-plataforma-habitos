@@ -154,12 +154,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     atualizarCampoDataFim();
   }
 
-  // Função auxiliar para mostrar Data + Hora (ex.: 23/12/2026 11:45)
+  // Função auxiliar para mostrar Data + Hora no fuso horário de Portugal (Alverca/Lisboa)
   const formatarDataHora = (dataBruta) => {
     if (!dataBruta) return '—';
-    const d = new Date(dataBruta);
-    const data = d.toLocaleDateString('pt-PT');
-    const hora = d.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+    const textoData = String(dataBruta);
+    // Garante que o navegador trata a hora vinda do SQL como UTC
+    const d = new Date(textoData.endsWith('Z') ? textoData : textoData + 'Z');
+    const data = d.toLocaleDateString('pt-PT', { timeZone: 'Europe/Lisbon' });
+    const hora = d.toLocaleTimeString('pt-PT', { timeZone: 'Europe/Lisbon', hour: '2-digit', minute: '2-digit' });
     return `${data} ${hora}`;
   };
 
