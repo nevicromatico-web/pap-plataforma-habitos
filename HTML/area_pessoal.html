@@ -108,10 +108,8 @@
   <section id="grafico-evolucao" class="card-form">
     <h4>Gráfico de Evolução (Satisfação vs. Progresso)</h4>
     <div style="margin-bottom: 12px;">
-      <label for="filtro-meta-grafico">Filtrar por Meta:</label>
-      <select id="filtro-meta-grafico">
-        <option value="todas">Todas as metas</option>
-      </select>
+      <label for="filtro-meta-grafico">Selecionar Meta para o Gráfico:</label>
+      <select id="filtro-meta-grafico"></select>
     </div>
     <div style="position: relative; height: 300px; width: 100%;">
       <canvas id="canvasEvolucao"></canvas>
@@ -124,7 +122,7 @@
     <table class="tabela-progresso">
       <thead>
         <tr>
-          <th>Data</th>
+          <th>Data e Hora</th>
           <th>Meta</th>
           <th>Satisfação</th>
           <th>Progresso</th>
@@ -155,6 +153,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     selectPrazo.addEventListener('change', atualizarCampoDataFim);
     atualizarCampoDataFim();
   }
+
+  // Função auxiliar para mostrar Data + Hora (ex.: 23/12/2026 11:45)
+  const formatarDataHora = (dataBruta) => {
+    if (!dataBruta) return '—';
+    const d = new Date(dataBruta);
+    const data = d.toLocaleDateString('pt-PT');
+    const hora = d.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+    return `${data} ${hora}`;
+  };
 
   try {
     const resposta = await fetch('/api/dados-pessoais');
@@ -202,7 +209,6 @@ document.addEventListener('DOMContentLoaded', async () => {
               ? '<span class="badge-estado abandonada">Abandonada</span>'
               : '<span class="badge-estado">Ativa</span>';
 
-          // Só mostra o botão de Concluir se a meta ainda estiver Ativa (1)
           const btnConcluir = meta.Estado === 1
             ? `<form action="/alterar-estado-meta" method="POST" style="display:inline;">
                  <input type="hidden" name="id_meta" value="${meta.ID_Meta}">
@@ -240,8 +246,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       } else {
         tbodyRegistos.innerHTML = '';
         dados.registos.forEach(reg => {
-          const dataBruta = reg.Data_Registo || reg.Data_Criacao;
-          const dataFormatada = dataBruta ? new Date(dataBruta).toLocaleDateString('pt-PT') : '—';
+          const dataFormatada = formatarDataHora(reg.Data_Registo || reg.Data_Criacao);
 
           const tr = document.createElement('tr');
           tr.innerHTML = `
@@ -264,75 +269,79 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     }
 
-    // 4. Desenhar o Gráfico de Evolução (Chart.js)
+    // 4. Desenhar o Gráfico de Evolução (Chart.js) — mostra apenas 1 meta de cada vez
     const filtroGrafico = document.getElementById('filtro-meta-grafico');
     const canvasGrafico = document.getElementById('canvasEvolucao');
     let graficoInstancia = null;
 
     if (filtroGrafico && canvasGrafico && typeof Chart !== 'undefined') {
-      dados.metas.forEach(meta => {
-        const opt = document.createElement('option');
-        opt.value = meta.ID_Meta;
-        opt.textContent = meta.Titulo_Meta;
-        filtroGrafico.appendChild(opt);
-      });
+      filtroGrafico.innerHTML = '';
 
-      const renderizarGrafico = (idMetaFiltro) => {
-        const registosFiltrados = dados.registos
-          .filter(r => idMetaFiltro === 'todas' || String(r.ID_Meta) === String(idMetaFiltro))
-          .slice()
-          .reverse();
-
-        const labels = registosFiltrados.map(r => {
-          const d = r.Data_Registo || r.Data_Criacao;
-          return d ? new Date(d).toLocaleDateString('pt-PT') : '—';
+      if (dados.metas.length === 0) {
+        filtroGrafico.innerHTML = '<option value="">Sem metas criadas</option>';
+      } else {
+        dados.metas.forEach(meta => {
+          const opt = document.createElement('option');
+          opt.value = meta.ID_Meta;
+          opt.textContent = meta.Titulo_Meta;
+          filtroGrafico.appendChild(opt);
         });
-        const dadosSatisfacao = registosFiltrados.map(r => r.Satisfacao);
-        const dadosProgresso = registosFiltrados.map(r => r.Progresso);
 
-        if (graficoInstancia) {
-          graficoInstancia.destroy();
-        }
+        const renderizarGrafico = (idMetaFiltro) => {
+          const registosFiltrados = dados.registos
+            .filter(r => String(r.ID_Meta) === String(idMetaFiltro))
+            .slice()
+            .reverse();
 
-        graficoInstancia = new Chart(canvasGrafico.getContext('2d'), {
-          type: 'line',
-          data: {
-            labels: labels,
-            datasets: [
-              {
-                label: 'Satisfação (1 a 5)',
-                data: dadosSatisfacao,
-                borderColor: '#2980b9',
-                backgroundColor: 'rgba(41, 128, 185, 0.15)',
-                tension: 0.3,
-                fill: true
-              },
-              {
-                label: 'Progresso (1 a 5)',
-                data: dadosProgresso,
-                borderColor: '#27ae60',
-                backgroundColor: 'rgba(39, 174, 96, 0.15)',
-                tension: 0.3,
-                fill: true
-              }
-            ]
-          },
-          options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            scales: {
-              y: {
-                min: 1,
-                max: 5,
-                ticks: { stepSize: 1 }
+          const labels = registosFiltrados.map(r => formatarDataHora(r.Data_Registo || r.Data_Criacao));
+          const dadosSatisfacao = registosFiltrados.map(r => r.Satisfacao);
+          const dadosProgresso = registosFiltrados.map(r => r.Progresso);
+
+          if (graficoInstancia) {
+            graficoInstancia.destroy();
+          }
+
+          graficoInstancia = new Chart(canvasGrafico.getContext('2d'), {
+            type: 'line',
+            data: {
+              labels: labels,
+              datasets: [
+                {
+                  label: 'Satisfação (1 a 5)',
+                  data: dadosSatisfacao,
+                  borderColor: '#2980b9',
+                  backgroundColor: 'rgba(41, 128, 185, 0.15)',
+                  tension: 0.3,
+                  fill: true
+                },
+                {
+                  label: 'Progresso (1 a 5)',
+                  data: dadosProgresso,
+                  borderColor: '#27ae60',
+                  backgroundColor: 'rgba(39, 174, 96, 0.15)',
+                  tension: 0.3,
+                  fill: true
+                }
+              ]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              scales: {
+                y: {
+                  min: 1,
+                  max: 5,
+                  ticks: { stepSize: 1 }
+                }
               }
             }
-          }
-        });
-      };
+          });
+        };
 
-      renderizarGrafico('todas');
-      filtroGrafico.addEventListener('change', (e) => renderizarGrafico(e.target.value));
+        // Começa sempre com a meta mais recente selecionada
+        renderizarGrafico(dados.metas[0].ID_Meta);
+        filtroGrafico.addEventListener('change', (e) => renderizarGrafico(e.target.value));
+      }
     }
   } catch (erro) {
     console.error('Erro ao carregar dados da Área Pessoal:', erro);
