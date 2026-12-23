@@ -277,3 +277,66 @@ body {
 .main li {
   margin-bottom: 12px;
 }
+/* Tabelas da Área Pessoal nunca partem a largura do ecrã */
+.tabela-progresso {
+  display: block;
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Ecrãs médios (tablets e portáteis pequenos até 1024px) */
+@media (max-width: 1024px) {
+  .dashboard-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+}
+
+/* Ecrãs pequenos (telemóveis até 768px) */
+@media (max-width: 768px) {
+  .sidenav {
+    position: relative;
+    width: 100%;
+    height: auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 16px;
+    box-sizing: border-box;
+  }
+
+  .sidenav .brand {
+    width: 100%;
+    margin: 0 0 6px 0;
+  }
+
+  .sidenav h4 {
+    display: none;
+  }
+
+  .sidenav a {
+    padding: 6px 10px;
+    font-size: 14px;
+    display: inline-block;
+  }
+
+  .main,
+  .dashboard-main {
+    margin-left: 0;
+    padding: 16px;
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  .dashboard-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .card-form {
+    padding: 16px;
+  }
+}
