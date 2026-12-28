@@ -6,7 +6,6 @@ const sql = require('mssql');
 const bcrypt = require('bcryptjs');
 const session = require('express-session');
 const path = require('path');
-const nodemailer = require('nodemailer');
 const crypto = require('crypto');
 
 // Configuração da encriptação simétrica AES-256-GCM (metas e anotações)
@@ -47,17 +46,64 @@ function desencriptarTexto(textoCifrado) {
     }
 }
 
-// Configuração do envio de e-mails (com limite de 5s para não prender na nuvem)
-const transporter = nodemailer.createTransport({
-    service: 'gmail',
-    auth: {
-        user: process.env.EMAIL_USER,
-        pass: process.env.EMAIL_PASS
-    },
-    connectionTimeout: 5000,
-    greetingTimeout: 5000,
-    socketTimeout: 5000
-});
+function escaparHtml(texto) {
+    return String(texto)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+// Envio real de e-mails via API HTTPS (Brevo - porta 443, não bloqueada pelo Render)
+async function enviarEmailConfirmacao({ paraEmail, paraNome, codigo, assunto, textoIntro }) {
+    const apiKey = process.env.BREVO_API_KEY;
+    const remetente = process.env.EMAIL_USER;
+
+    if (!apiKey || !remetente) {
+        throw new Error('Variáveis BREVO_API_KEY ou EMAIL_USER em falta no servidor.');
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+
+    try {
+        const resposta = await fetch('https://api.brevo.com/v3/smtp/email', {
+            method: 'POST',
+            headers: {
+                'accept': 'application/json',
+                'content-type': 'application/json',
+                'api-key': apiKey
+            },
+            body: JSON.stringify({
+                sender: {
+                    name: 'Plataforma de Hábitos e Metas',
+                    email: remetente
+                },
+                to: [{ email: paraEmail, name: paraNome || paraEmail }],
+                subject: assunto,
+                textContent: `Olá ${paraNome},\n\n${textoIntro}\n\nCódigo de verificação: ${codigo}\n\nSe não criaste nenhuma conta, podes ignorar este e-mail.`,
+                htmlContent: `
+                    <div style="font-family: Arial, sans-serif; color: #2C3E50; line-height: 1.5;">
+                        <h2 style="margin-bottom: 8px;">Plataforma de Hábitos e Metas</h2>
+                        <p>Olá ${escaparHtml(paraNome)},</p>
+                        <p>${escaparHtml(textoIntro)}</p>
+                        <p style="font-size: 28px; font-weight: bold; letter-spacing: 6px; background: #E8EEF2; display: inline-block; padding: 12px 20px; border-radius: 6px; margin: 12px 0;">${escaparHtml(codigo)}</p>
+                        <p style="font-size: 13px; color: #556066;">Se não criaste nenhuma conta, podes ignorar este e-mail.</p>
+                    </div>
+                `
+            }),
+            signal: controller.signal
+        });
+
+        if (!resposta.ok) {
+            const detalhe = await resposta.text();
+            throw new Error(`Brevo respondeu ${resposta.status}: ${detalhe}`);
+        }
+    } finally {
+        clearTimeout(timeout);
+    }
+}
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -120,6 +166,10 @@ app.get('/api/sessao', (req, res) => {
 app.post('/registo', async (req, res) => {
     const { nome, email, password, confirm_password } = req.body;
 
+    if (!nome || !email || !nome.trim() || !email.trim()) {
+        return res.redirect('/login.html?erro=' + encodeURIComponent('Preenche o nome e o e-mail.'));
+    }
+
     if (!password || password !== confirm_password) {
         return res.redirect('/login.html?erro=' + encodeURIComponent('As palavras-passe não coincidem.'));
     }
@@ -128,14 +178,17 @@ app.post('/registo', async (req, res) => {
         return res.redirect('/login.html?erro=' + encodeURIComponent('A palavra-passe deve ter pelo menos 6 caracteres.'));
     }
 
+    const nomeLimpo = nome.trim();
+    const emailLimpo = email.trim().toLowerCase();
+
     try {
         const passwordHash = await bcrypt.hash(password, 10);
-        const codigoVerificacao = Math.floor(100000 + Math.random() * 900000).toString();
+        const codigoVerificacao = crypto.randomInt(100000, 1000000).toString();
 
         const pool = await sql.connect(dbConfig);
         await pool.request()
-            .input('nome', sql.NVarChar(100), nome.trim())
-            .input('email', sql.NVarChar(150), email.trim())
+            .input('nome', sql.NVarChar(100), nomeLimpo)
+            .input('email', sql.NVarChar(150), emailLimpo)
             .input('hash', sql.NVarChar(255), passwordHash)
             .input('codigo', sql.NVarChar(10), codigoVerificacao)
             .query(`
@@ -143,23 +196,25 @@ app.post('/registo', async (req, res) => {
                 VALUES (@nome, @email, @hash, 0, @codigo)
             `);
 
-        console.log(`[VERIFICAÇÃO] Código para ${email}: ${codigoVerificacao}`);
-
-        let mensagemSucesso = 'Conta criada! Insere o código de 6 dígitos enviado para o teu e-mail.';
+        let tipoAviso = 'sucesso';
+        let mensagem = 'Conta criada! Enviámos um código de 6 dígitos para o teu e-mail (verifica também a pasta de Spam / Lixo eletrónico).';
 
         try {
-            await transporter.sendMail({
-                from: `"Plataforma de Hábitos e Metas" <${process.env.EMAIL_USER}>`,
-                to: email.trim(),
-                subject: 'Código de Confirmação de Conta',
-                text: `Olá ${nome},\n\nO teu código de confirmação para ativar a tua conta é: ${codigoVerificacao}\n\nIntroduz este código na página de início de sessão.`
+            await enviarEmailConfirmacao({
+                paraEmail: emailLimpo,
+                paraNome: nomeLimpo,
+                codigo: codigoVerificacao,
+                assunto: 'Código de Confirmação de Conta',
+                textoIntro: 'O teu código de confirmação para ativar a tua conta é:'
             });
         } catch (mailErr) {
-            console.error('Aviso SMTP bloqueado na nuvem:', mailErr.message);
-            mensagemSucesso = `Conta criada! Código de ativação: ${codigoVerificacao}`;
+            console.error('Erro ao enviar e-mail via Brevo:', mailErr.message);
+            console.log(`[CONTINGÊNCIA] Código para ${emailLimpo}: ${codigoVerificacao}`);
+            tipoAviso = 'erro';
+            mensagem = 'Conta criada, mas não foi possível enviar o e-mail neste momento. Clica em "Reenviar código" daqui a instantes.';
         }
 
-        res.redirect(`/login.html?verificar=${encodeURIComponent(email.trim())}&sucesso=${encodeURIComponent(mensagemSucesso)}`);
+        res.redirect(`/login.html?verificar=${encodeURIComponent(emailLimpo)}&${tipoAviso}=${encodeURIComponent(mensagem)}`);
     } catch (err) {
         console.error('Erro no registo:', err);
         res.redirect('/login.html?erro=' + encodeURIComponent('Erro ao criar conta (este e-mail já pode estar registado).'));
@@ -176,21 +231,24 @@ app.post('/verificar-email', async (req, res) => {
         return res.redirect('/login.html?erro=' + encodeURIComponent('Preenche o e-mail e o código de 6 dígitos.'));
     }
 
+    const emailLimpo = email.trim().toLowerCase();
+    const codigoLimpo = codigo.trim();
+
     try {
         const pool = await sql.connect(dbConfig);
         const result = await pool.request()
-            .input('email', sql.NVarChar(150), email.trim())
-            .input('codigo', sql.NVarChar(10), codigo.trim())
+            .input('email', sql.NVarChar(150), emailLimpo)
+            .input('codigo', sql.NVarChar(10), codigoLimpo)
             .query('SELECT ID_Utilizador, Nome FROM Utilizadores WHERE Email = @email AND Codigo_Verificacao = @codigo');
 
         if (result.recordset.length === 0) {
-            return res.redirect(`/login.html?verificar=${encodeURIComponent(email.trim())}&erro=${encodeURIComponent('Código inválido. Verifica os 6 dígitos e tenta novamente.')}`);
+            return res.redirect(`/login.html?verificar=${encodeURIComponent(emailLimpo)}&erro=${encodeURIComponent('Código inválido. Verifica os 6 dígitos e tenta novamente.')}`);
         }
 
         const utilizador = result.recordset[0];
 
         await pool.request()
-            .input('email', sql.NVarChar(150), email.trim())
+            .input('email', sql.NVarChar(150), emailLimpo)
             .query('UPDATE Utilizadores SET Email_Verificado = 1, Codigo_Verificacao = NULL WHERE Email = @email');
 
         // Inicia sessão automaticamente após validar o código
@@ -214,49 +272,53 @@ app.post('/reenviar-codigo', async (req, res) => {
         return res.redirect('/login.html?verificar=&erro=' + encodeURIComponent('Escreve o teu e-mail primeiro para reenviar o código.'));
     }
 
+    const emailLimpo = email.trim().toLowerCase();
+
     try {
         const pool = await sql.connect(dbConfig);
         const result = await pool.request()
-            .input('email', sql.NVarChar(150), email.trim())
+            .input('email', sql.NVarChar(150), emailLimpo)
             .query('SELECT Nome, Email_Verificado FROM Utilizadores WHERE Email = @email');
 
         const utilizador = result.recordset[0];
 
         if (!utilizador) {
-            return res.redirect(`/login.html?verificar=${encodeURIComponent(email.trim())}&erro=${encodeURIComponent('Não encontrámos nenhuma conta com esse e-mail.')}`);
+            return res.redirect(`/login.html?verificar=${encodeURIComponent(emailLimpo)}&erro=${encodeURIComponent('Não encontrámos nenhuma conta com esse e-mail.')}`);
         }
 
         if (utilizador.Email_Verificado) {
             return res.redirect('/login.html?sucesso=' + encodeURIComponent('Essa conta já está ativa! Podes iniciar sessão.'));
         }
 
-        const novoCodigo = Math.floor(100000 + Math.random() * 900000).toString();
+        const novoCodigo = crypto.randomInt(100000, 1000000).toString();
 
         await pool.request()
-            .input('email', sql.NVarChar(150), email.trim())
+            .input('email', sql.NVarChar(150), emailLimpo)
             .input('codigo', sql.NVarChar(10), novoCodigo)
             .query('UPDATE Utilizadores SET Codigo_Verificacao = @codigo WHERE Email = @email');
 
-        console.log(`[REENVIO] Novo código para ${email.trim()}: ${novoCodigo}`);
-
-        let mensagemReenvio = 'Enviámos um novo código de 6 dígitos para o teu e-mail!';
+        let tipoAviso = 'sucesso';
+        let mensagemReenvio = 'Enviámos um novo código de 6 dígitos para o teu e-mail (verifica também a pasta de Spam / Lixo eletrónico)!';
 
         try {
-            await transporter.sendMail({
-                from: `"Plataforma de Hábitos e Metas" <${transporter.options.auth.user}>`,
-                to: email.trim(),
-                subject: 'Novo Código de Confirmação de Conta',
-                text: `Olá ${utilizador.Nome},\n\nPediste um novo código de ativação. O teu novo código de 6 dígitos é: ${novoCodigo}`
+            await enviarEmailConfirmacao({
+                paraEmail: emailLimpo,
+                paraNome: utilizador.Nome,
+                codigo: novoCodigo,
+                assunto: 'Novo Código de Confirmação de Conta',
+                textoIntro: 'Pediste um novo código de ativação. O teu novo código de 6 dígitos é:'
             });
         } catch (mailErr) {
-            console.error('Aviso SMTP bloqueado na nuvem:', mailErr.message);
-            mensagemReenvio = `Novo código de ativação: ${novoCodigo}`;
+            console.error('Erro ao reenviar e-mail via Brevo:', mailErr.message);
+            console.log(`[CONTINGÊNCIA REENVIO] Novo código para ${emailLimpo}: ${novoCodigo}`);
+            tipoAviso = 'erro';
+            mensagemReenvio = 'Não foi possível reenviar o e-mail neste momento. Tenta novamente dentro de instantes.';
         }
 
-        res.redirect(`/login.html?verificar=${encodeURIComponent(email.trim())}&sucesso=${encodeURIComponent(mensagemReenvio)}`);
+        res.redirect(`/login.html?verificar=${encodeURIComponent(emailLimpo)}&${tipoAviso}=${encodeURIComponent(mensagemReenvio)}`);
     } catch (err) {
         console.error('Erro ao reenviar código:', err);
-        res.redirect(`/login.html?verificar=${encodeURIComponent(email.trim())}&erro=${encodeURIComponent('Erro interno ao tentar reenviar o código.')}`);
+        res.redirect(`/login.html?verificar=${encodeURIComponent(emailLimpo)}&erro=${encodeURIComponent('Erro interno ao tentar reenviar o código.')}`);
     }
 });
 
@@ -266,17 +328,23 @@ app.post('/reenviar-codigo', async (req, res) => {
 app.post('/login', async (req, res) => {
     const { email, password } = req.body;
 
+    if (!email || !password) {
+        return res.redirect('/login.html?erro=' + encodeURIComponent('Preenche o e-mail e a palavra-passe.'));
+    }
+
+    const emailLimpo = email.trim().toLowerCase();
+
     try {
         const pool = await sql.connect(dbConfig);
         const result = await pool.request()
-            .input('email', sql.NVarChar(150), email.trim())
+            .input('email', sql.NVarChar(150), emailLimpo)
             .query('SELECT * FROM Utilizadores WHERE Email = @email');
 
         const utilizador = result.recordset[0];
 
         if (utilizador && await bcrypt.compare(password, utilizador.Password_Hash)) {
             if (!utilizador.Email_Verificado) {
-                return res.redirect(`/login.html?verificar=${encodeURIComponent(email.trim())}&erro=${encodeURIComponent('A tua conta ainda não está ativa. Insere o código de verificação.')}`);
+                return res.redirect(`/login.html?verificar=${encodeURIComponent(emailLimpo)}&erro=${encodeURIComponent('A tua conta ainda não está ativa. Insere o código de verificação.')}`);
             }
 
             req.session.userId = utilizador.ID_Utilizador;
