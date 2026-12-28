@@ -1,4 +1,3 @@
-
 // ============================================================================
 // SERVIDOR BACKEND - PLATAFORMA DE HÁBITOS E METAS (PAP)
 // ============================================================================
@@ -8,6 +7,45 @@ const bcrypt = require('bcryptjs');
 const session = require('express-session');
 const path = require('path');
 const nodemailer = require('nodemailer');
+const crypto = require('crypto');
+
+// Configuração da encriptação simétrica AES-256-GCM (metas e anotações)
+// No Render, define ENCRYPTION_KEY nas Environment Variables (e não a mudes depois)
+const ENCRYPTION_KEY = crypto
+    .createHash('sha256')
+    .update(process.env.ENCRYPTION_KEY || 'chave_local_pap_2026_aes_gcm')
+    .digest();
+
+function encriptarTexto(texto) {
+    if (!texto || String(texto).trim() === '') return null;
+    const limpo = String(texto).trim();
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', ENCRYPTION_KEY, iv);
+    const cifrado = Buffer.concat([cipher.update(limpo, 'utf8'), cipher.final()]);
+    const authTag = cipher.getAuthTag();
+    return `${iv.toString('base64')}:${authTag.toString('base64')}:${cifrado.toString('base64')}`;
+}
+
+function desencriptarTexto(textoCifrado) {
+    if (!textoCifrado) return null;
+    const partes = String(textoCifrado).split(':');
+    // Compatibilidade com registos antigos ainda não encriptados
+    if (partes.length !== 3) return textoCifrado;
+
+    try {
+        const iv = Buffer.from(partes[0], 'base64');
+        const authTag = Buffer.from(partes[1], 'base64');
+        if (iv.length !== 12 || authTag.length !== 16) return textoCifrado;
+
+        const conteudo = Buffer.from(partes[2], 'base64');
+        const decipher = crypto.createDecipheriv('aes-256-gcm', ENCRYPTION_KEY, iv);
+        decipher.setAuthTag(authTag);
+        return Buffer.concat([decipher.update(conteudo), decipher.final()]).toString('utf8');
+    } catch (err) {
+        console.error('Erro ao desencriptar:', err.message);
+        return '[Erro ao desencriptar]';
+    }
+}
 
 // Configuração do envio de e-mails (com limite de 5s para não prender na nuvem)
 const transporter = nodemailer.createTransport({
@@ -40,12 +78,17 @@ const dbConfig = {
 app.use(express.urlencoded({ extended: true }));
 app.use(express.json());
 app.use(session({
-    secret: 'chave_secreta_pap_2026',
+    secret: process.env.SESSION_SECRET || 'chave_secreta_pap_2026',
     resave: false,
-    saveUninitialized: false
+    saveUninitialized: false,
+    cookie: {
+        maxAge: 1000 * 60 * 60 * 24 * 7, // Mantém a sessão ativa por 7 dias
+        httpOnly: true,
+        sameSite: 'lax'
+    }
 }));
 
-// 3. Proteger a Área Pessoal antes de entregar os ficheiros estáticos
+// 3. Proteger a Área Pessoal e saltar o login se já houver sessão ativa
 app.get('/area_pessoal.html', (req, res, next) => {
     if (!req.session.userId) {
         return res.redirect('/login.html');
@@ -53,8 +96,23 @@ app.get('/area_pessoal.html', (req, res, next) => {
     next();
 });
 
+app.get('/login.html', (req, res, next) => {
+    if (req.session.userId) {
+        return res.redirect('/area_pessoal.html');
+    }
+    next();
+});
+
 // Aponta o servidor para a subpasta 'HTML' onde estão as páginas e o style.css
 app.use(express.static(path.join(__dirname, 'HTML')));
+
+// Rota leve para as páginas informativas saberem se há sessão iniciada
+app.get('/api/sessao', (req, res) => {
+    if (req.session.userId) {
+        return res.json({ logado: true, nome: req.session.userName });
+    }
+    res.json({ logado: false });
+});
 
 // ============================================================================
 // 4. ROTA DE REGISTO DE UTILIZADOR COM CONFIRMAÇÃO DE SENHA E E-MAIL (/registo)
@@ -109,27 +167,37 @@ app.post('/registo', async (req, res) => {
 });
 
 // ============================================================================
-// 4B. ROTA PARA CONFIRMAR O CÓDIGO DO E-MAIL (/verificar-email)
+// 4B. ROTA PARA CONFIRMAR O CÓDIGO DO E-MAIL (/verificar-email) + AUTO-LOGIN
 // ============================================================================
 app.post('/verificar-email', async (req, res) => {
     const { email, codigo } = req.body;
+
+    if (!email || !codigo) {
+        return res.redirect('/login.html?erro=' + encodeURIComponent('Preenche o e-mail e o código de 6 dígitos.'));
+    }
 
     try {
         const pool = await sql.connect(dbConfig);
         const result = await pool.request()
             .input('email', sql.NVarChar(150), email.trim())
             .input('codigo', sql.NVarChar(10), codigo.trim())
-            .query('SELECT ID_Utilizador FROM Utilizadores WHERE Email = @email AND Codigo_Verificacao = @codigo');
+            .query('SELECT ID_Utilizador, Nome FROM Utilizadores WHERE Email = @email AND Codigo_Verificacao = @codigo');
 
         if (result.recordset.length === 0) {
             return res.redirect(`/login.html?verificar=${encodeURIComponent(email.trim())}&erro=${encodeURIComponent('Código inválido. Verifica os 6 dígitos e tenta novamente.')}`);
         }
 
+        const utilizador = result.recordset[0];
+
         await pool.request()
             .input('email', sql.NVarChar(150), email.trim())
             .query('UPDATE Utilizadores SET Email_Verificado = 1, Codigo_Verificacao = NULL WHERE Email = @email');
 
-        res.redirect('/login.html?sucesso=' + encodeURIComponent('E-mail confirmado com sucesso! Já podes iniciar sessão.'));
+        // Inicia sessão automaticamente após validar o código
+        req.session.userId = utilizador.ID_Utilizador;
+        req.session.userName = utilizador.Nome;
+
+        res.redirect('/area_pessoal.html');
     } catch (err) {
         console.error('Erro na verificação de e-mail:', err);
         res.redirect('/login.html?erro=' + encodeURIComponent('Erro interno ao validar o código.'));
@@ -237,27 +305,105 @@ function exigirLogin(req, res, next) {
 }
 
 // ============================================================================
-// ROTAS DE ESCRITA DA ÁREA PESSOAL (METAS, EVOLUÇÃO E COMPARAÇÃO)
+// ROTAS DE ESCALAS DE PROGRESSO (MODELOS DO SITE + PERSONALIZADAS)
 // ============================================================================
-
-app.post('/criar-meta', exigirLogin, async (req, res) => {
-    const { categoria, titulo_meta, tipo_prazo, data_fim } = req.body;
+app.get('/api/escalas', exigirLogin, async (req, res) => {
     const userId = req.session.userId;
 
-    const isTemporaria = tipo_prazo === '1' ? 1 : 0;
-    const dataLimite = (isTemporaria === 1 && data_fim) ? data_fim : null;
+    try {
+        const pool = await sql.connect(dbConfig);
+        const result = await pool.request()
+            .input('userId', sql.Int, userId)
+            .query(`
+                SELECT ID_Escala, ID_Utilizador, Nome_Escala, Nivel_1, Nivel_2, Nivel_3, Nivel_4, Nivel_5
+                FROM Escalas_Progresso
+                WHERE ID_Utilizador IS NULL OR ID_Utilizador = @userId
+                ORDER BY CASE WHEN ID_Utilizador IS NULL THEN 0 ELSE 1 END, ID_Escala ASC
+            `);
+
+        res.json(result.recordset);
+    } catch (err) {
+        console.error('Erro ao carregar escalas:', err);
+        res.status(500).json({ erro: 'Erro ao carregar as escalas de progresso.' });
+    }
+});
+
+app.post('/criar-escala', exigirLogin, async (req, res) => {
+    const { nome_escala, nivel_1, nivel_2, nivel_3, nivel_4, nivel_5 } = req.body;
+    const userId = req.session.userId;
+
+    if (!nome_escala || !nivel_1 || !nivel_2 || !nivel_3 || !nivel_4 || !nivel_5) {
+        return res.send('<script>alert("Preenche o nome e os 5 níveis da escala."); window.location.href="/area_pessoal.html";</script>');
+    }
 
     try {
         const pool = await sql.connect(dbConfig);
         await pool.request()
             .input('userId', sql.Int, userId)
-            .input('categoria', sql.Int, parseInt(categoria, 10))
-            .input('titulo', sql.NVarChar(150), titulo_meta)
+            .input('nome', sql.NVarChar(100), nome_escala.trim())
+            .input('n1', sql.NVarChar(200), nivel_1.trim())
+            .input('n2', sql.NVarChar(200), nivel_2.trim())
+            .input('n3', sql.NVarChar(200), nivel_3.trim())
+            .input('n4', sql.NVarChar(200), nivel_4.trim())
+            .input('n5', sql.NVarChar(200), nivel_5.trim())
+            .query(`
+                INSERT INTO Escalas_Progresso (ID_Utilizador, Nome_Escala, Nivel_1, Nivel_2, Nivel_3, Nivel_4, Nivel_5)
+                VALUES (@userId, @nome, @n1, @n2, @n3, @n4, @n5)
+            `);
+
+        res.send('<script>alert("Escala personalizada criada com sucesso!"); window.location.href="/area_pessoal.html";</script>');
+    } catch (err) {
+        console.error('Erro ao criar escala:', err);
+        res.send('<script>alert("Erro ao guardar a escala personalizada."); window.location.href="/area_pessoal.html";</script>');
+    }
+});
+
+// ============================================================================
+// ROTAS DE ESCRITA DA ÁREA PESSOAL (METAS, EVOLUÇÃO E COMPARAÇÃO)
+// ============================================================================
+
+app.post('/criar-meta', exigirLogin, async (req, res) => {
+    const { categoria, titulo_meta, tipo_prazo, data_fim, id_escala } = req.body;
+    const userId = req.session.userId;
+
+    const tituloCifrado = encriptarTexto(titulo_meta);
+    if (!tituloCifrado) {
+        return res.send('<script>alert("Escreve um título para a meta."); window.location.href="/area_pessoal.html";</script>');
+    }
+
+    if (tituloCifrado.length > 500) {
+        return res.send('<script>alert("O título da meta é demasiado longo."); window.location.href="/area_pessoal.html";</script>');
+    }
+
+    const isTemporaria = tipo_prazo === '1' ? 1 : 0;
+    const dataLimite = (isTemporaria === 1 && data_fim) ? data_fim : null;
+    const idEscalaNum = id_escala ? parseInt(id_escala, 10) : null;
+
+    try {
+        const pool = await sql.connect(dbConfig);
+
+        let idEscalaFinal = null;
+        if (idEscalaNum && !Number.isNaN(idEscalaNum)) {
+            const checkEscala = await pool.request()
+                .input('idEscala', sql.Int, idEscalaNum)
+                .input('userId', sql.Int, userId)
+                .query('SELECT ID_Escala FROM Escalas_Progresso WHERE ID_Escala = @idEscala AND (ID_Utilizador IS NULL OR ID_Utilizador = @userId)');
+
+            if (checkEscala.recordset.length > 0) {
+                idEscalaFinal = idEscalaNum;
+            }
+        }
+
+        await pool.request()
+            .input('userId', sql.Int, userId)
+            .input('categoria', sql.TinyInt, parseInt(categoria, 10))
+            .input('titulo', sql.NVarChar(500), tituloCifrado)
             .input('tipoPrazo', sql.Bit, isTemporaria)
             .input('dataFim', sql.Date, dataLimite)
+            .input('idEscala', sql.Int, idEscalaFinal)
             .query(`
-                INSERT INTO Metas (ID_Utilizador, Categoria, Titulo_Meta, Tipo_Prazo, Data_Fim)
-                VALUES (@userId, @categoria, @titulo, @tipoPrazo, @dataFim)
+                INSERT INTO Metas (ID_Utilizador, Categoria, Titulo_Meta, Tipo_Prazo, Data_Fim, ID_Escala)
+                VALUES (@userId, @categoria, @titulo, @tipoPrazo, @dataFim, @idEscala)
             `);
 
         res.send('<script>alert("Meta guardada com sucesso!"); window.location.href="/area_pessoal.html";</script>');
@@ -271,6 +417,7 @@ app.post('/registar-evolucao', exigirLogin, async (req, res) => {
     const { id_meta, satisfacao, progresso, anotacao } = req.body;
     const userId = req.session.userId;
     const textoAnotacao = (anotacao && anotacao.trim() !== '') ? anotacao.trim() : null;
+    const anotacaoCifrada = encriptarTexto(textoAnotacao);
 
     try {
         const pool = await sql.connect(dbConfig);
@@ -288,7 +435,7 @@ app.post('/registar-evolucao', exigirLogin, async (req, res) => {
             .input('idMeta', sql.Int, parseInt(id_meta, 10))
             .input('satisfacao', sql.Int, parseInt(satisfacao, 10))
             .input('progresso', sql.Int, parseInt(progresso, 10))
-            .input('anotacao', sql.NVarChar(1000), textoAnotacao)
+            .input('anotacao', sql.NVarChar(sql.MAX), anotacaoCifrada)
             .query(`
                 INSERT INTO Registos_Evolucao (ID_Meta, Satisfacao, Progresso, Anotacao)
                 VALUES (@idMeta, @satisfacao, @progresso, @anotacao)
@@ -322,7 +469,7 @@ app.post('/ativar-comparacao', exigirLogin, async (req, res) => {
 });
 
 // ============================================================================
-// ROTA DE LEITURA DA ÁREA PESSOAL (DEVOLVE DADOS EM JSON)
+// ROTA DE LEITURA DA ÁREA PESSOAL (DEVOLVE DADOS DESENCRIPTADOS EM JSON)
 // ============================================================================
 app.get('/api/dados-pessoais', exigirLogin, async (req, res) => {
     const userId = req.session.userId;
@@ -337,10 +484,12 @@ app.get('/api/dados-pessoais', exigirLogin, async (req, res) => {
         const metasResult = await pool.request()
             .input('userId', sql.Int, userId)
             .query(`
-                SELECT ID_Meta, Categoria, Titulo_Meta, Tipo_Prazo, Data_Inicio, Data_Fim, Estado
-                FROM Metas
-                WHERE ID_Utilizador = @userId
-                ORDER BY ID_Meta DESC
+                SELECT m.ID_Meta, m.Categoria, m.Titulo_Meta, m.Tipo_Prazo, m.Data_Inicio, m.Data_Fim, m.Estado,
+                       m.ID_Escala, e.Nome_Escala, e.Nivel_1, e.Nivel_2, e.Nivel_3, e.Nivel_4, e.Nivel_5
+                FROM Metas m
+                LEFT JOIN Escalas_Progresso e ON m.ID_Escala = e.ID_Escala
+                WHERE m.ID_Utilizador = @userId
+                ORDER BY m.ID_Meta DESC
             `);
 
         const registosResult = await pool.request()
@@ -353,16 +502,28 @@ app.get('/api/dados-pessoais', exigirLogin, async (req, res) => {
                 ORDER BY r.ID_Registo DESC
             `);
 
+        const metasDesencriptadas = metasResult.recordset.map(m => ({
+            ...m,
+            Titulo_Meta: desencriptarTexto(m.Titulo_Meta)
+        }));
+
+        const registosDesencriptados = registosResult.recordset.map(r => ({
+            ...r,
+            Titulo_Meta: desencriptarTexto(r.Titulo_Meta),
+            Anotacao: desencriptarTexto(r.Anotacao)
+        }));
+
         res.json({
             utilizador: userResult.recordset[0],
-            metas: metasResult.recordset,
-            registos: registosResult.recordset
+            metas: metasDesencriptadas,
+            registos: registosDesencriptados
         });
     } catch (err) {
         console.error('Erro ao ler dados pessoais:', err);
         res.status(500).json({ erro: 'Erro ao carregar os dados da base de dados.' });
     }
 });
+
 // ============================================================================
 // ROTAS DE GESTÃO DE METAS (CONCLUIR, ABANDONAR E APAGAR)
 // ============================================================================
@@ -417,6 +578,7 @@ app.post('/apagar-meta', exigirLogin, async (req, res) => {
         res.redirect('/area_pessoal.html');
     }
 });
+
 // Arrancar o servidor e testar a ligação ao SQL Server
 sql.connect(dbConfig)
     .then(() => {
